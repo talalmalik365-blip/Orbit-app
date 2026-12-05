@@ -3,4 +3,4 @@
     android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:canRetrieveWindowContent="true"
-    android:description="Lets Orbit read the text on screen when you ask it to." />
+    android:description="@string/accessibility_description" />
