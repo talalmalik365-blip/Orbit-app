@@ -1,13 +1,19 @@
 package com.orbit.app
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -15,18 +21,21 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 import java.util.concurrent.Executors
 
-class MainActivity : Activity() {
+class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private val io = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
-    private val history = JSONArray()
+    private lateinit var history: JSONArray
     private lateinit var root: LinearLayout
     private lateinit var chatBox: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var input: EditText
     private lateinit var prefs: android.content.SharedPreferences
+    private var tts: TextToSpeech? = null
+    private var recognizer: SpeechRecognizer? = null
     private var modeName = "Normal"
 
     // name, accent colour, background colour
@@ -43,6 +52,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences("orbit", Context.MODE_PRIVATE)
+        history = JSONArray(prefs.getString("history", "[]") ?: "[]")
+        tts = TextToSpeech(this, this)
 
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -102,9 +113,7 @@ class MainActivity : Activity() {
         scroll.addView(chatBox)
         root.addView(scroll)
 
-        addBubble("Hi, main Orbit hoon. Kuch bhi poochho, Hindi, Urdu, English ya Hinglish mein.", false)
-
-        // Input row
+        // Input row: text, mic, send
         val inputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -120,17 +129,98 @@ class MainActivity : Activity() {
         }
         inputRow.addView(input)
         inputRow.addView(TextView(this).apply {
+            text = "🎤"
+            textSize = 22f
+            setPadding(dp(12), dp(8), dp(4), dp(8))
+            setOnClickListener { onMicTapped() }
+        })
+        inputRow.addView(TextView(this).apply {
             text = "➤"
             textSize = 22f
             setTextColor(Color.WHITE)
-            setPadding(dp(14), dp(8), dp(4), dp(8))
+            setPadding(dp(10), dp(8), dp(4), dp(8))
             setOnClickListener { send() }
         })
         root.addView(inputRow)
 
         setContentView(root)
+
+        // Show saved conversation (memory)
+        if (history.length() == 0) {
+            addBubble("Hi, main Orbit hoon. Kuch bhi poochho, Hindi, Urdu, English ya Hinglish mein.", false)
+        } else {
+            for (i in 0 until history.length()) {
+                val m = history.getJSONObject(i)
+                addBubble(m.getString("content"), m.getString("role") == "user", animate = false)
+            }
+        }
     }
 
+    // ---------- Voice: speak replies ----------
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            tts?.language = Locale("en", "IN")
+        }
+    }
+
+    private fun speak(text: String) {
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "orbit-reply")
+    }
+
+    // Tap mic: if Orbit is talking, it stops and listens to you (interrupt)
+    private fun onMicTapped() {
+        tts?.stop()
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+            return
+        }
+        startListening()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 1 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            startListening()
+        } else if (requestCode == 1) {
+            addBubble("Mic ki permission zaroori hai.", false)
+        }
+    }
+
+    private fun startListening() {
+        recognizer?.destroy()
+        val rec = SpeechRecognizer.createSpeechRecognizer(this)
+        recognizer = rec
+        rec.setRecognitionListener(object : RecognitionListener {
+            override fun onResults(results: android.os.Bundle?) {
+                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                if (!text.isNullOrBlank()) {
+                    input.setText(text)
+                    send()
+                }
+            }
+            override fun onError(error: Int) {
+                addBubble("Awaaz samajh nahi aayi. Dobara try karo.", false)
+            }
+            override fun onReadyForSpeech(params: android.os.Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onPartialResults(partialResults: android.os.Bundle?) {
+                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                if (!partial.isNullOrBlank()) input.setText(partial)
+            }
+            override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
+        })
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        }
+        rec.startListening(intent)
+    }
+
+    // ---------- Modes ----------
     private fun selectMode(index: Int) {
         val mode = modes[index]
         modeName = mode.first
@@ -138,10 +228,12 @@ class MainActivity : Activity() {
         addBubble("Mode: ${mode.first}", false)
     }
 
+    // ---------- Chat + memory ----------
     private fun send() {
         val text = input.text.toString().trim()
         if (text.isEmpty()) return
         input.setText("")
+        tts?.stop()
         addBubble(text, true)
         val thinking = addBubble("...", false)
 
@@ -154,6 +246,7 @@ class MainActivity : Activity() {
             ui.post {
                 thinking.text = reply
                 scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+                speak(reply)
             }
         }
     }
@@ -174,7 +267,14 @@ class MainActivity : Activity() {
             callGemini(geminiKey)
         }
         history.put(msg("assistant", answer))
+        saveHistory()
         return answer
+    }
+
+    // Keep the last 40 messages so the phone stays fast
+    private fun saveHistory() {
+        while (history.length() > 40) history.remove(0)
+        prefs.edit().putString("history", history.toString()).apply()
     }
 
     private fun systemPrompt(): String =
@@ -234,6 +334,7 @@ class MainActivity : Activity() {
             .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
     }
 
+    // ---------- Settings: keys + clear memory ----------
     private fun showSettings() {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -260,11 +361,18 @@ class MainActivity : Activity() {
                     .apply()
                 addBubble("Keys save ho gayi hain.", false)
             }
+            .setNeutralButton("Clear memory") { _, _ ->
+                history = JSONArray()
+                prefs.edit().remove("history").apply()
+                chatBox.removeAllViews()
+                addBubble("Memory clear ho gayi hai.", false)
+            }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    private fun addBubble(text: String, fromUser: Boolean): TextView {
+    // ---------- UI helpers ----------
+    private fun addBubble(text: String, fromUser: Boolean, animate: Boolean = true): TextView {
         val tv = TextView(this).apply {
             this.text = text
             textSize = 16f
@@ -278,11 +386,13 @@ class MainActivity : Activity() {
                 gravity = if (fromUser) Gravity.END else Gravity.START
                 setMargins(if (fromUser) dp(48) else 0, dp(6), if (fromUser) 0 else dp(48), dp(6))
             }
-            alpha = 0f
-            translationY = dp(12).toFloat()
+            if (animate) {
+                alpha = 0f
+                translationY = dp(12).toFloat()
+            }
         }
         chatBox.addView(tv)
-        tv.animate().alpha(1f).translationY(0f).setDuration(250).start()
+        if (animate) tv.animate().alpha(1f).translationY(0f).setDuration(250).start()
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
         return tv
     }
@@ -300,4 +410,11 @@ class MainActivity : Activity() {
         JSONObject().put("role", role).put("content", content)
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    override fun onDestroy() {
+        tts?.shutdown()
+        recognizer?.destroy()
+        io.shutdown()
+        super.onDestroy()
+    }
 }
