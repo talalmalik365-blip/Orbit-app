@@ -24,7 +24,11 @@ import android.telephony.SmsManager
 import android.util.Base64
 import android.view.Gravity
 import android.view.View
-import android.widget.*
+import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -87,7 +91,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setBackgroundColor(currentBg)
         }
 
-        // Header: title + camera + emergency stop + settings
+        // Header: title, camera, emergency stop, settings
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -268,7 +272,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         tts?.stop()
         addBubble(text, true)
         if (handleCommand(text)) return
-        askAi(text)
+        askAi(text, showUser = false)
     }
 
     private fun handleCommand(text: String): Boolean {
@@ -376,12 +380,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             addBubble("Screen padhne ke liye Settings > Accessibility > Orbit ko ON karo.", false)
             return
         }
-        addBubble("Screen padh raha hoon...", true)
         val screen = svc.readScreenText()
         askAi("Ye mere phone ki screen ka text hai. Short summary do:\n$screen", showUser = false)
     }
 
-    // ---------- Camera: "dekho" ----------
+    // ---------- Camera ----------
     private fun takePhoto() {
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), 5)
@@ -449,7 +452,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     // ---------- Chat + memory (AI) ----------
-    private fun askAi(text: String, showUser: Boolean = true) {
+    private fun askAi(text: String, showUser: Boolean) {
         if (showUser) addBubble(text, true)
         val thinking = addBubble("...", false)
         io.execute {
@@ -498,5 +501,4 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun callGroq(key: String): String {
-        val messages = JSONArray().put(msg("system", systemPrompt()))
-        for (i in 0 until history.length()) messages.put(history.g
+        val messages = JSONArray().put(m
