@@ -5,18 +5,23 @@ import android.animation.ArgbEvaluator
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.telephony.SmsManager
+import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -29,9 +34,9 @@ import java.util.concurrent.Executors
 
 data class OrbitMode(
     val name: String,
-    val accent: String,      // glow colour for text and selected pill
-    val background: String,  // screen background colour
-    val personality: String  // how Orbit talks in this mode
+    val accent: String,
+    val background: String,
+    val personality: String
 )
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
@@ -46,6 +51,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var prefs: android.content.SharedPreferences
     private var tts: TextToSpeech? = null
     private var recognizer: SpeechRecognizer? = null
+    private var photoUri: Uri? = null
 
     private val modes = listOf(
         OrbitMode("Normal", "#A78BFA", "#0B1020",
@@ -81,7 +87,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setBackgroundColor(currentBg)
         }
 
-        // Header: title + settings
+        // Header: title + camera + emergency stop + settings
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -92,13 +98,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setTextColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
-        header.addView(TextView(this).apply {
-            text = "⚙"
-            textSize = 22f
-            setTextColor(Color.WHITE)
-            setPadding(dp(12), dp(4), dp(4), dp(4))
-            setOnClickListener { showSettings() }
-        })
+        header.addView(iconButton("📷") { takePhoto() })
+        header.addView(iconButton("⏹") { stopAll() })
+        header.addView(iconButton("⚙") { showSettings() })
         root.addView(header)
 
         // Mode pills
@@ -169,7 +171,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         // Show saved conversation (memory)
         if (history.length() == 0) {
-            addBubble("Hi, main Orbit hoon. Kuch bhi poochho, Hindi, Urdu, English ya Hinglish mein.", false)
+            addBubble("Hi, main Orbit hoon. Kuch bhi poochho. Commands: 'open WhatsApp', 'call 03001234567', 'sms 03001234567 message', 'screen padho'.", false)
         } else {
             for (i in 0 until history.length()) {
                 val m = history.getJSONObject(i)
@@ -178,7 +180,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
-    // ---------- Voice: speak replies ----------
+    // ---------- Voice ----------
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             tts?.language = Locale("en", "IN")
@@ -189,7 +191,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "orbit-reply")
     }
 
-    // Tap mic: stops Orbit if it is talking, then listens to you (interrupt)
     private fun onMicTapped() {
         tts?.stop()
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -197,15 +198,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             return
         }
         startListening()
-    }
-
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 1 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            startListening()
-        } else if (requestCode == 1) {
-            addBubble("Mic ki permission zaroori hai.", false)
-        }
     }
 
     private fun startListening() {
@@ -242,7 +234,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         rec.startListening(intent)
     }
 
-    // ---------- Modes: smooth colour change + highlighted pill ----------
+    // ---------- Modes ----------
     private fun selectMode(index: Int) {
         if (index == modeIndex) return
         modeIndex = index
@@ -268,15 +260,198 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
-    // ---------- Chat + memory ----------
+    // ---------- Commands (handled on phone, not by AI) ----------
     private fun send() {
         val text = input.text.toString().trim()
         if (text.isEmpty()) return
         input.setText("")
         tts?.stop()
         addBubble(text, true)
-        val thinking = addBubble("...", false)
+        if (handleCommand(text)) return
+        askAi(text)
+    }
 
+    private fun handleCommand(text: String): Boolean {
+        val lower = text.lowercase(Locale.ROOT)
+        when {
+            lower == "ruko" || lower == "stop" -> stopAll()
+            lower == "chalu karo" || lower == "start" -> {
+                OrbitAccessibilityService.stopped = false
+                addBubble("Ji, main chalu hoon.", false)
+            }
+            lower.startsWith("open ") -> openApp(text.substring(5).trim())
+            lower.endsWith(" kholo") -> openApp(text.dropLast(6).trim())
+            lower.startsWith("call ") -> startCall(text.substring(5))
+            lower.startsWith("sms ") -> sendSms(text.substring(4).trim())
+            lower == "screen padho" || lower == "screen read" -> readScreen()
+            else -> return false
+        }
+        return true
+    }
+
+    // Emergency stop: stops speech and screen reading until user says "chalu karo"
+    private fun stopAll() {
+        OrbitAccessibilityService.stopped = true
+        tts?.stop()
+        addBubble("Sab band kar diya. Dobara chalu karne ke liye 'chalu karo' likho.", false)
+    }
+
+    private fun openApp(name: String) {
+        if (name.isEmpty()) {
+            addBubble("Kaunsi app kholni hai?", false)
+            return
+        }
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val match = packageManager.queryIntentActivities(launcher, 0).firstOrNull {
+            it.loadLabel(packageManager).toString().lowercase(Locale.ROOT)
+                .contains(name.lowercase(Locale.ROOT))
+        }
+        if (match == null) {
+            addBubble("'$name' naam ki app nahi mili.", false)
+            return
+        }
+        val intent = packageManager.getLaunchIntentForPackage(match.activityInfo.packageName)
+        if (intent != null) {
+            startActivity(intent)
+            addBubble("${match.loadLabel(packageManager)} khol raha hoon.", false)
+        }
+    }
+
+    private fun startCall(raw: String) {
+        val number = raw.filter { it.isDigit() || it == '+' }
+        if (number.length < 7) {
+            addBubble("Number theek nahi laga. Aise likho: call 03001234567", false)
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), 3)
+            addBubble("Call ki permission do, phir dobara bolo.", false)
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Call karoon?")
+            .setMessage(number)
+            .setPositiveButton("Haan") { _, _ ->
+                startActivity(Intent(Intent.ACTION_CALL, Uri.parse("tel:$number")))
+            }
+            .setNegativeButton("Nahi", null)
+            .show()
+    }
+
+    private fun sendSms(raw: String) {
+        val parts = raw.split(" ", limit = 2)
+        if (parts.size < 2) {
+            addBubble("Aise likho: sms 03001234567 Aapka message", false)
+            return
+        }
+        val number = parts[0].filter { it.isDigit() || it == '+' }
+        val body = parts[1]
+        if (checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.SEND_SMS), 4)
+            addBubble("SMS ki permission do, phir dobara bolo.", false)
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("SMS bhejoon?")
+            .setMessage("$number\n\n$body")
+            .setPositiveButton("Bhejo") { _, _ ->
+                try {
+                    SmsManager.getDefault().sendTextMessage(number, null, body, null, null)
+                    addBubble("SMS bhej diya.", false)
+                } catch (e: Exception) {
+                    addBubble("SMS nahi gaya: ${e.message}", false)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun readScreen() {
+        if (OrbitAccessibilityService.stopped) {
+            addBubble("Stop mode on hai. 'chalu karo' likho.", false)
+            return
+        }
+        val svc = OrbitAccessibilityService.instance
+        if (svc == null) {
+            addBubble("Screen padhne ke liye Settings > Accessibility > Orbit ko ON karo.", false)
+            return
+        }
+        addBubble("Screen padh raha hoon...", true)
+        val screen = svc.readScreenText()
+        askAi("Ye mere phone ki screen ka text hai. Short summary do:\n$screen", showUser = false)
+    }
+
+    // ---------- Camera: "dekho" ----------
+    private fun takePhoto() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), 5)
+            addBubble("Camera ki permission do, phir 📷 dabao.", false)
+            return
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "orbit_${System.currentTimeMillis()}.jpg")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+        }
+        photoUri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        if (photoUri == null) {
+            addBubble("Photo save karne ki jagah nahi mili.", false)
+            return
+        }
+        val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, photoUri)
+        startActivityForResult(intent, 2)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 2) return
+        if (resultCode != RESULT_OK) {
+            addBubble("Photo cancel ho gayi.", false)
+            return
+        }
+        val uri = photoUri ?: return
+        addBubble("Photo dekh raha hoon...", true)
+        val thinking = addBubble("...", false)
+        io.execute {
+            val reply = try {
+                analyzePhoto(uri)
+            } catch (e: Exception) {
+                "Photo error: ${e.message}"
+            }
+            ui.post {
+                thinking.text = reply
+                scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+                speak(reply)
+            }
+        }
+    }
+
+    // Photo goes to Groq vision model
+    private fun analyzePhoto(uri: Uri): String {
+        val key = prefs.getString("groq", "") ?: ""
+        if (key.isEmpty()) throw Exception("Photo ke liye Groq key chahiye (⚙)")
+        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw Exception("Photo nahi padh paya")
+        val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+
+        val content = JSONArray()
+            .put(JSONObject().put("type", "text").put("text",
+                "Is photo mein kya hai? Short mein batao, aur usi language mein jawab do jis mein user bolta hai."))
+            .put(JSONObject().put("type", "image_url").put("image_url",
+                JSONObject().put("url", "data:image/jpeg;base64,$b64")))
+        val body = JSONObject()
+            .put("model", "meta-llama/llama-4-scout-17b-16e-instruct")
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
+
+        val resp = post("https://api.groq.com/openai/v1/chat/completions", body,
+            mapOf("Authorization" to "Bearer $key"))
+        return JSONObject(resp).getJSONArray("choices").getJSONObject(0)
+            .getJSONObject("message").getString("content")
+    }
+
+    // ---------- Chat + memory (AI) ----------
+    private fun askAi(text: String, showUser: Boolean = true) {
+        if (showUser) addBubble(text, true)
+        val thinking = addBubble("...", false)
         io.execute {
             val reply = try {
                 ask(text)
@@ -311,7 +486,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         return answer
     }
 
-    // Keep the last 40 messages so the phone stays fast
     private fun saveHistory() {
         while (history.length() > 40) history.remove(0)
         prefs.edit().putString("history", history.toString()).apply()
@@ -325,144 +499,4 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun callGroq(key: String): String {
         val messages = JSONArray().put(msg("system", systemPrompt()))
-        for (i in 0 until history.length()) messages.put(history.getJSONObject(i))
-
-        val body = JSONObject()
-            .put("model", "llama-3.3-70b-versatile")
-            .put("messages", messages)
-
-        val conn = URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as HttpURLConnection
-        conn.requestMethod = "POST"
-        conn.setRequestProperty("Content-Type", "application/json")
-        conn.setRequestProperty("Authorization", "Bearer $key")
-        conn.doOutput = true
-        conn.connectTimeout = 15000
-        conn.readTimeout = 30000
-        conn.outputStream.use { it.write(body.toString().toByteArray()) }
-
-        if (conn.responseCode !in 200..299) throw Exception("Groq error ${conn.responseCode}")
-        val resp = conn.inputStream.bufferedReader().readText()
-        return JSONObject(resp).getJSONArray("choices").getJSONObject(0)
-            .getJSONObject("message").getString("content")
-    }
-
-    private fun callGemini(key: String): String {
-        val contents = JSONArray()
-        for (i in 0 until history.length()) {
-            val m = history.getJSONObject(i)
-            val role = if (m.getString("role") == "assistant") "model" else "user"
-            contents.put(
-                JSONObject()
-                    .put("role", role)
-                    .put("parts", JSONArray().put(JSONObject().put("text", m.getString("content"))))
-            )
-        }
-        val body = JSONObject()
-            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt()))))
-            .put("contents", contents)
-
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=$key"
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.requestMethod = "POST"
-        conn.setRequestProperty("Content-Type", "application/json")
-        conn.doOutput = true
-        conn.connectTimeout = 15000
-        conn.readTimeout = 30000
-        conn.outputStream.use { it.write(body.toString().toByteArray()) }
-
-        if (conn.responseCode !in 200..299) throw Exception("Gemini error ${conn.responseCode}")
-        val resp = conn.inputStream.bufferedReader().readText()
-        return JSONObject(resp).getJSONArray("candidates").getJSONObject(0)
-            .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
-    }
-
-    // ---------- Settings: keys + clear memory ----------
-    private fun showSettings() {
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(10), dp(20), dp(10))
-        }
-        val groqField = EditText(this).apply {
-            hint = "Groq API key"
-            setText(prefs.getString("groq", ""))
-        }
-        val geminiField = EditText(this).apply {
-            hint = "Gemini API key (backup)"
-            setText(prefs.getString("gemini", ""))
-        }
-        layout.addView(groqField)
-        layout.addView(geminiField)
-
-        AlertDialog.Builder(this)
-            .setTitle("Settings")
-            .setView(layout)
-            .setPositiveButton("Save") { _, _ ->
-                prefs.edit()
-                    .putString("groq", groqField.text.toString().trim())
-                    .putString("gemini", geminiField.text.toString().trim())
-                    .apply()
-                addBubble("Keys save ho gayi hain.", false)
-            }
-            .setNeutralButton("Clear memory") { _, _ ->
-                history = JSONArray()
-                prefs.edit().remove("history").apply()
-                chatBox.removeAllViews()
-                addBubble("Memory clear ho gayi hai.", false)
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    // ---------- UI helpers ----------
-    private fun addBubble(text: String, fromUser: Boolean, animate: Boolean = true): TextView {
-        val tv = TextView(this).apply {
-            this.text = text
-            textSize = 16f
-            setTextColor(Color.WHITE)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            glass(this, 20, if (fromUser) 60 else 35)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                gravity = if (fromUser) Gravity.END else Gravity.START
-                setMargins(if (fromUser) dp(48) else 0, dp(6), if (fromUser) 0 else dp(48), dp(6))
-            }
-            if (animate) {
-                alpha = 0f
-                translationY = dp(12).toFloat()
-            }
-        }
-        chatBox.addView(tv)
-        if (animate) tv.animate().alpha(1f).translationY(0f).setDuration(250).start()
-        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
-        return tv
-    }
-
-    // Liquid glass look: soft top-to-bottom shine, rounded, thin light border
-    private fun glass(view: View, radiusDp: Int, alpha: Int) {
-        view.background = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(
-                Color.argb(minOf(alpha + 30, 255), 255, 255, 255),
-                Color.argb(alpha, 255, 255, 255)
-            )
-        ).apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(radiusDp).toFloat()
-            setStroke(dp(1), Color.argb(90, 255, 255, 255))
-        }
-    }
-
-    private fun msg(role: String, content: String): JSONObject =
-        JSONObject().put("role", role).put("content", content)
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-
-    override fun onDestroy() {
-        tts?.shutdown()
-        recognizer?.destroy()
-        io.shutdown()
-        super.onDestroy()
-    }
-}
+        for (i in 0 until history.length()) messages.put(history.g
