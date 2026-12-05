@@ -85,45 +85,44 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         tts = TextToSpeech(this, this)
         currentBg = Color.parseColor(modes[0].background)
 
-        root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(40), dp(16), dp(12))
-            setBackgroundColor(currentBg)
-        }
+        root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setPadding(dp(16), dp(40), dp(16), dp(12))
+        root.setBackgroundColor(currentBg)
 
         // Header: title, camera, emergency stop, settings
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        header.addView(TextView(this).apply {
-            text = "Orbit"
-            textSize = 24f
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
+        val header = LinearLayout(this)
+        header.orientation = LinearLayout.HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
+        val title = TextView(this)
+        title.text = "Orbit"
+        title.textSize = 24f
+        title.setTextColor(Color.WHITE)
+        title.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        header.addView(title)
         header.addView(iconButton("📷") { takePhoto() })
         header.addView(iconButton("⏹") { stopAll() })
         header.addView(iconButton("⚙") { showSettings() })
         root.addView(header)
 
         // Mode pills
-        val modeScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            setPadding(0, dp(12), 0, dp(8))
-        }
-        val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        modes.forEachIndexed { index, mode ->
-            val pill = TextView(this).apply {
-                text = mode.name
-                textSize = 14f
-                setPadding(dp(14), dp(8), dp(14), dp(8))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(0, 0, dp(8), 0) }
-                setOnClickListener { selectMode(index) }
-            }
+        val modeScroll = HorizontalScrollView(this)
+        modeScroll.isHorizontalScrollBarEnabled = false
+        modeScroll.setPadding(0, dp(12), 0, dp(8))
+        val modeRow = LinearLayout(this)
+        modeRow.orientation = LinearLayout.HORIZONTAL
+        for (index in modes.indices) {
+            val pill = TextView(this)
+            pill.text = modes[index].name
+            pill.textSize = 14f
+            pill.setPadding(dp(14), dp(8), dp(14), dp(8))
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.setMargins(0, 0, dp(8), 0)
+            pill.layoutParams = lp
+            pill.setOnClickListener { selectMode(index) }
             pills.add(pill)
             modeRow.addView(pill)
         }
@@ -132,54 +131,54 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         updatePills()
 
         // Chat area
-        scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-            )
-        }
-        chatBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll = ScrollView(this)
+        scroll.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        )
+        chatBox = LinearLayout(this)
+        chatBox.orientation = LinearLayout.VERTICAL
         scroll.addView(chatBox)
         root.addView(scroll)
 
         // Input row: text, mic, send
-        val inputRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, 0)
-        }
-        input = EditText(this).apply {
-            hint = "Kuch bhi poochho..."
-            setHintTextColor(Color.argb(130, 255, 255, 255))
-            setTextColor(Color.WHITE)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            glass(this, 20, 40)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
+        val inputRow = LinearLayout(this)
+        inputRow.orientation = LinearLayout.HORIZONTAL
+        inputRow.gravity = Gravity.CENTER_VERTICAL
+        inputRow.setPadding(0, dp(8), 0, 0)
+        input = EditText(this)
+        input.hint = "Kuch bhi poochho..."
+        input.setHintTextColor(Color.argb(130, 255, 255, 255))
+        input.setTextColor(Color.WHITE)
+        input.setPadding(dp(14), dp(10), dp(14), dp(10))
+        glass(input, 20, 40)
+        input.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         inputRow.addView(input)
-        inputRow.addView(TextView(this).apply {
-            text = "🎤"
-            textSize = 22f
-            setPadding(dp(12), dp(8), dp(4), dp(8))
-            setOnClickListener { onMicTapped() }
-        })
-        inputRow.addView(TextView(this).apply {
-            text = "➤"
-            textSize = 22f
-            setTextColor(Color.WHITE)
-            setPadding(dp(10), dp(8), dp(4), dp(8))
-            setOnClickListener { send() }
-        })
+
+        val micButton = TextView(this)
+        micButton.text = "🎤"
+        micButton.textSize = 22f
+        micButton.setPadding(dp(12), dp(8), dp(4), dp(8))
+        micButton.setOnClickListener { onMicTapped() }
+        inputRow.addView(micButton)
+
+        val sendButton = TextView(this)
+        sendButton.text = "➤"
+        sendButton.textSize = 22f
+        sendButton.setTextColor(Color.WHITE)
+        sendButton.setPadding(dp(10), dp(8), dp(4), dp(8))
+        sendButton.setOnClickListener { send() }
+        inputRow.addView(sendButton)
         root.addView(inputRow)
 
         setContentView(root)
 
         // Show saved conversation (memory)
         if (history.length() == 0) {
-            addBubble("Hi, main Orbit hoon. Kuch bhi poochho. Commands: 'open WhatsApp', 'call 03001234567', 'sms 03001234567 message', 'screen padho'.", false)
+            addBubble("Hi, main Orbit hoon. Kuch bhi poochho. Commands: 'open WhatsApp', 'call 03001234567', 'sms 03001234567 message', 'screen padho'.", false, true)
         } else {
             for (i in 0 until history.length()) {
                 val m = history.getJSONObject(i)
-                addBubble(m.getString("content"), m.getString("role") == "user", animate = false)
+                addBubble(m.getString("content"), m.getString("role") == "user", false)
             }
         }
     }
@@ -230,11 +229,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+        intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         rec.startListening(intent)
     }
 
@@ -243,21 +241,21 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (index == modeIndex) return
         modeIndex = index
         val target = Color.parseColor(modes[index].background)
-        ValueAnimator.ofObject(ArgbEvaluator(), currentBg, target).apply {
-            duration = 400
-            addUpdateListener {
-                val c = it.animatedValue as Int
-                currentBg = c
-                root.setBackgroundColor(c)
-            }
-            start()
+        val anim = ValueAnimator.ofObject(ArgbEvaluator(), currentBg, target)
+        anim.duration = 400
+        anim.addUpdateListener {
+            val c = it.animatedValue as Int
+            currentBg = c
+            root.setBackgroundColor(c)
         }
+        anim.start()
         updatePills()
         addBubble("Mode: ${modes[index].name}", false)
     }
 
     private fun updatePills() {
-        pills.forEachIndexed { i, pill ->
+        for (i in pills.indices) {
+            val pill = pills[i]
             val selected = i == modeIndex
             glass(pill, 20, if (selected) 110 else 45)
             pill.setTextColor(if (selected) Color.parseColor(modes[i].accent) else Color.WHITE)
@@ -272,25 +270,41 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         tts?.stop()
         addBubble(text, true)
         if (handleCommand(text)) return
-        askAi(text, showUser = false)
+        askAi(text, false)
     }
 
     private fun handleCommand(text: String): Boolean {
         val lower = text.lowercase(Locale.ROOT)
-        when {
-            lower == "ruko" || lower == "stop" -> stopAll()
-            lower == "chalu karo" || lower == "start" -> {
-                OrbitAccessibilityService.stopped = false
-                addBubble("Ji, main chalu hoon.", false)
-            }
-            lower.startsWith("open ") -> openApp(text.substring(5).trim())
-            lower.endsWith(" kholo") -> openApp(text.dropLast(6).trim())
-            lower.startsWith("call ") -> startCall(text.substring(5))
-            lower.startsWith("sms ") -> sendSms(text.substring(4).trim())
-            lower == "screen padho" || lower == "screen read" -> readScreen()
-            else -> return false
+        if (lower == "ruko" || lower == "stop") {
+            stopAll()
+            return true
         }
-        return true
+        if (lower == "chalu karo" || lower == "start") {
+            OrbitAccessibilityService.stopped = false
+            addBubble("Ji, main chalu hoon.", false)
+            return true
+        }
+        if (lower.startsWith("open ")) {
+            openApp(text.substring(5).trim())
+            return true
+        }
+        if (lower.endsWith(" kholo")) {
+            openApp(text.dropLast(6).trim())
+            return true
+        }
+        if (lower.startsWith("call ")) {
+            startCall(text.substring(5))
+            return true
+        }
+        if (lower.startsWith("sms ")) {
+            sendSms(text.substring(4).trim())
+            return true
+        }
+        if (lower == "screen padho" || lower == "screen read") {
+            readScreen()
+            return true
+        }
+        return false
     }
 
     // Emergency stop: stops speech and screen reading until user says "chalu karo"
@@ -305,19 +319,26 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             addBubble("Kaunsi app kholni hai?", false)
             return
         }
-        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val match = packageManager.queryIntentActivities(launcher, 0).firstOrNull {
-            it.loadLabel(packageManager).toString().lowercase(Locale.ROOT)
-                .contains(name.lowercase(Locale.ROOT))
+        val launcher = Intent(Intent.ACTION_MAIN)
+        launcher.addCategory(Intent.CATEGORY_LAUNCHER)
+        var found: String? = null
+        var foundLabel = ""
+        for (info in packageManager.queryIntentActivities(launcher, 0)) {
+            val label = info.loadLabel(packageManager).toString()
+            if (label.lowercase(Locale.ROOT).contains(name.lowercase(Locale.ROOT))) {
+                found = info.activityInfo.packageName
+                foundLabel = label
+                break
+            }
         }
-        if (match == null) {
+        if (found == null) {
             addBubble("'$name' naam ki app nahi mili.", false)
             return
         }
-        val intent = packageManager.getLaunchIntentForPackage(match.activityInfo.packageName)
+        val intent = packageManager.getLaunchIntentForPackage(found)
         if (intent != null) {
             startActivity(intent)
-            addBubble("${match.loadLabel(packageManager)} khol raha hoon.", false)
+            addBubble("$foundLabel khol raha hoon.", false)
         }
     }
 
@@ -381,7 +402,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             return
         }
         val screen = svc.readScreenText()
-        askAi("Ye mere phone ki screen ka text hai. Short summary do:\n$screen", showUser = false)
+        askAi("Ye mere phone ki screen ka text hai. Short summary do:\n$screen", false)
     }
 
     // ---------- Camera ----------
@@ -391,16 +412,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             addBubble("Camera ki permission do, phir 📷 dabao.", false)
             return
         }
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, "orbit_${System.currentTimeMillis()}.jpg")
-            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-        }
+        val values = ContentValues()
+        values.put(MediaStore.Images.Media.DISPLAY_NAME, "orbit_${System.currentTimeMillis()}.jpg")
+        values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
         photoUri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
         if (photoUri == null) {
             addBubble("Photo save karne ki jagah nahi mili.", false)
             return
         }
-        val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, photoUri)
+        val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+        intent.putExtra(MediaStore.EXTRA_OUTPUT, photoUri)
         startActivityForResult(intent, 2)
     }
 
@@ -432,18 +453,35 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun analyzePhoto(uri: Uri): String {
         val key = prefs.getString("groq", "") ?: ""
         if (key.isEmpty()) throw Exception("Photo ke liye Groq key chahiye (⚙)")
-        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw Exception("Photo nahi padh paya")
+        val stream = contentResolver.openInputStream(uri) ?: throw Exception("Photo nahi padh paya")
+        val bytes = stream.readBytes()
+        stream.close()
         val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
 
+        val askText = JSONObject()
+        askText.put("type", "text")
+        askText.put("text", "Is photo mein kya hai? Short mein batao, aur usi language mein jawab do jis mein user bolta hai.")
+
+        val imageUrl = JSONObject()
+        imageUrl.put("url", "data:image/jpeg;base64,$b64")
+        val imagePart = JSONObject()
+        imagePart.put("type", "image_url")
+        imagePart.put("image_url", imageUrl)
+
         val content = JSONArray()
-            .put(JSONObject().put("type", "text").put("text",
-                "Is photo mein kya hai? Short mein batao, aur usi language mein jawab do jis mein user bolta hai."))
-            .put(JSONObject().put("type", "image_url").put("image_url",
-                JSONObject().put("url", "data:image/jpeg;base64,$b64")))
+        content.put(askText)
+        content.put(imagePart)
+
+        val userMsg = JSONObject()
+        userMsg.put("role", "user")
+        userMsg.put("content", content)
+
+        val messages = JSONArray()
+        messages.put(userMsg)
+
         val body = JSONObject()
-            .put("model", "meta-llama/llama-4-scout-17b-16e-instruct")
-            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
+        body.put("model", "meta-llama/llama-4-scout-17b-16e-instruct")
+        body.put("messages", messages)
 
         val resp = post("https://api.groq.com/openai/v1/chat/completions", body,
             mapOf("Authorization" to "Bearer $key"))
@@ -477,28 +515,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (groqKey.isEmpty() && geminiKey.isEmpty()) {
             throw Exception("Settings (⚙) mein API key daalo")
         }
-        val answer = try {
+        val answer: String
+        try {
             if (groqKey.isEmpty()) throw Exception("Groq key nahi hai")
-            callGroq(groqKey)
-        } catch (e: Exception) {
-            if (geminiKey.isEmpty()) throw e
-            callGemini(geminiKey)
-        }
-        history.put(msg("assistant", answer))
-        saveHistory()
-        return answer
-    }
-
-    private fun saveHistory() {
-        while (history.length() > 40) history.remove(0)
-        prefs.edit().putString("history", history.toString()).apply()
-    }
-
-    private fun systemPrompt(): String {
-        val mode = modes[modeIndex]
-        return "You are Orbit. Reply in the same language the user uses " +
-            "(English, Hindi, Urdu or Hinglish). Current mode: ${mode.name}. ${mode.personality}"
-    }
-
-    private fun callGroq(key: String): String {
-        val messages = JSONArray().put(m
+            answer = c
