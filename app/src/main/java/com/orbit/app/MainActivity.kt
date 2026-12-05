@@ -30,8 +30,6 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
 import java.util.concurrent.Executors
 
@@ -51,7 +49,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var currentBg = 0
     private val pills = ArrayList<TextView>()
 
-    // name, accent colour, background colour, personality
     private val modeNames = arrayOf("Normal", "Work", "Focus", "Study", "Night", "Game", "Friend")
     private val modeAccents = arrayOf("#A78BFA", "#60A5FA", "#34D399", "#FBBF24", "#FB923C", "#F43F5E", "#F472B6")
     private val modeBackgrounds = arrayOf("#0B1020", "#0B1220", "#07150F", "#1A1305", "#05050A", "#120508", "#140B12")
@@ -77,7 +74,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         root.setPadding(dp(16), dp(40), dp(16), dp(12))
         root.setBackgroundColor(currentBg)
 
-        // Header: title, camera, emergency stop, settings
+        // Header
         val header = LinearLayout(this)
         header.orientation = LinearLayout.HORIZONTAL
         header.gravity = Gravity.CENTER_VERTICAL
@@ -125,7 +122,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         scroll.addView(chatBox)
         root.addView(scroll)
 
-        // Input row: text, mic, send
+        // Input row
         val inputRow = LinearLayout(this)
         inputRow.orientation = LinearLayout.HORIZONTAL
         inputRow.gravity = Gravity.CENTER_VERTICAL
@@ -158,7 +155,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         setContentView(root)
 
-        // Show saved conversation (memory)
+        // Saved conversation (memory)
         if (history.length() == 0) {
             addBubble("Hi, main Orbit hoon. Commands: 'open WhatsApp', 'call 03001234567', 'sms 03001234567 message', 'screen padho'.", false, false)
         } else {
@@ -261,11 +258,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         tv.setTextColor(Color.WHITE)
         tv.setPadding(dp(10), dp(4), dp(6), dp(4))
         tv.setOnClickListener {
-            when (action) {
-                1 -> takePhoto()
-                2 -> stopAll()
-                3 -> showSettings()
-            }
+            if (action == 1) takePhoto()
+            if (action == 2) stopAll()
+            if (action == 3) showSettings()
         }
         return tv
     }
@@ -316,7 +311,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         return false
     }
 
-    // Emergency stop
     private fun stopAll() {
         OrbitAccessibilityService.stopped = true
         tts?.stop()
@@ -341,13 +335,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }
         if (foundPackage.isEmpty()) {
-            addBubble("'$name' naam ki app nahi mili.", false, false)
+            addBubble("'" + name + "' naam ki app nahi mili.", false, false)
             return
         }
         val intent = packageManager.getLaunchIntentForPackage(foundPackage)
         if (intent != null) {
             startActivity(intent)
-            addBubble("$foundLabel khol raha hoon.", false, false)
+            addBubble(foundLabel + " khol raha hoon.", false, false)
         }
     }
 
@@ -447,7 +441,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         fillReply(thinking) { analyzePhoto(uri) }
     }
 
-    // Photo goes to Groq vision model
     private fun analyzePhoto(uri: Uri): String {
         val key = prefs.getString("groq", "") ?: ""
         if (key.isEmpty()) throw Exception("Photo ke liye Groq key chahiye (settings)")
@@ -455,61 +448,65 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val bytes = stream.readBytes()
         stream.close()
         val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-
-        val askPart = JSONObject()
-        askPart.put("type", "text")
-        askPart.put("text", "Is photo mein kya hai? Short mein batao, aur usi language mein jawab do jis mein user bolta hai.")
-
-        val urlObj = JSONObject()
-        urlObj.put("url", "data:image/jpeg;base64," + b64)
-        val imagePart = JSONObject()
-        imagePart.put("type", "image_url")
-        imagePart.put("image_url", urlObj)
-
-        val content = JSONArray()
-        content.put(askPart)
-        content.put(imagePart)
-
-        val userMsg = JSONObject()
-        userMsg.put("role", "user")
-        userMsg.put("content", content)
-
-        val messages = JSONArray()
-        messages.put(userMsg)
-
-        val body = JSONObject()
-        body.put("model", "meta-llama/llama-4-scout-17b-16e-instruct")
-        body.put("messages", messages)
-
-        val headers = HashMap<String, String>()
-        headers["Authorization"] = "Bearer " + key
-        val resp = post("https://api.groq.com/openai/v1/chat/completions", body, headers)
-        return JSONObject(resp).getJSONArray("choices").getJSONObject(0)
-            .getJSONObject("message").getString("content")
+        return OrbitBrain.analyzePhoto(b64, key)
     }
 
-    // ---------- Chat + memory (AI) ----------
+    // ---------- AI chat + memory ----------
     private fun aiReply(prompt: String) {
         val thinking = addBubble("...", false, true)
-        fillReply(thinking) { ask(prompt) }
+        fillReply(thinking) { askBrain(prompt) }
     }
 
-    // Runs work in background, then shows result in the bubble and speaks it
+    private fun askBrain(prompt: String): String {
+        history.put(OrbitBrain.msg("user", prompt))
+        val groqKey = prefs.getString("groq", "") ?: ""
+        val geminiKey = prefs.getString("gemini", "") ?: ""
+        var answer = ""
+        try {
+            answer = OrbitBrain.ask(history, systemPrompt(), groqKey, geminiKey)
+        } catch (e: Exception) {
+            history.remove(history.length() - 1)
+            throw e
+        }
+        history.put(OrbitBrain.msg("assistant", answer))
+        saveHistory()
+        return answer
+    }
+
+    private fun saveHistory() {
+        while (history.length() > 40) {
+            history.remove(0)
+        }
+        prefs.edit().putString("history", history.toString()).apply()
+    }
+
+    private fun systemPrompt(): String {
+        return "You are Orbit. Reply in the same language the user uses " +
+            "(English, Hindi, Urdu or Hinglish). Current mode: " + modeNames[modeIndex] + ". " +
+            modePersonality[modeIndex]
+    }
+
+    // Runs work in the background, then shows the result and speaks it
     private fun fillReply(thinking: TextView, work: () -> String) {
         io.execute {
-            val reply: String
-            try {
-                reply = work()
+            val result = try {
+                work()
             } catch (e: Exception) {
-                runOnUiThread { thinking.setText("Error: " + e.message) }
-                return@execute
+                "Error: " + e.message
             }
             runOnUiThread {
-                thinking.setText(reply)
+                thinking.setText(result)
                 scroll.post(Runnable { scroll.fullScroll(View.FOCUS_DOWN) })
-                speak(reply)
+                speak(result)
             }
         }
     }
 
-    // Groq first, 
+    // ---------- Permissions ----------
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+        if (requestCode == 1) {
+            if (granted) {
+                startListening()
+            } else 
