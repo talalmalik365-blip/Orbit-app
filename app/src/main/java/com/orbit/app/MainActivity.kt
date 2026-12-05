@@ -1,6 +1,8 @@
 package com.orbit.app
 
 import android.Manifest
+import android.animation.ArgbEvaluator
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
@@ -25,6 +27,13 @@ import java.net.URL
 import java.util.Locale
 import java.util.concurrent.Executors
 
+data class OrbitMode(
+    val name: String,
+    val accent: String,      // glow colour for text and selected pill
+    val background: String,  // screen background colour
+    val personality: String  // how Orbit talks in this mode
+)
+
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private val io = Executors.newSingleThreadExecutor()
@@ -37,29 +46,39 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var prefs: android.content.SharedPreferences
     private var tts: TextToSpeech? = null
     private var recognizer: SpeechRecognizer? = null
-    private var modeName = "Normal"
 
-    // name, accent colour, background colour
     private val modes = listOf(
-        Triple("Normal", "#A78BFA", "#0B1020"),
-        Triple("Work", "#60A5FA", "#0B1220"),
-        Triple("Focus", "#34D399", "#07150F"),
-        Triple("Study", "#FBBF24", "#1A1305"),
-        Triple("Night", "#FB923C", "#05050A"),
-        Triple("Game", "#F43F5E", "#120508"),
-        Triple("Friend", "#F472B6", "#140B12")
+        OrbitMode("Normal", "#A78BFA", "#0B1020",
+            "You are a balanced, friendly assistant. Give clear, helpful answers."),
+        OrbitMode("Work", "#60A5FA", "#0B1220",
+            "You are a focused work assistant. Be brief and to the point. Help with calls, messages, calendar and email tasks."),
+        OrbitMode("Focus", "#34D399", "#07150F",
+            "You help the user stay focused. Be calm and short. Gently discourage distractions and suggest one next step."),
+        OrbitMode("Study", "#FBBF24", "#1A1305",
+            "You are a patient study tutor. Explain simply, use small examples, and offer to make notes or quiz the user."),
+        OrbitMode("Night", "#FB923C", "#05050A",
+            "You speak softly and briefly. Keep answers calm and short. Remind the user to rest when it is late."),
+        OrbitMode("Game", "#F43F5E", "#120508",
+            "You are an energetic gaming buddy. Be quick, fun and direct. Help open apps fast."),
+        OrbitMode("Friend", "#F472B6", "#140B12",
+            "You are a warm, funny friend. Chat casually, motivate the user, and keep it light.")
     )
+
+    private var modeIndex = 0
+    private var currentBg = 0
+    private val pills = mutableListOf<TextView>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences("orbit", Context.MODE_PRIVATE)
         history = JSONArray(prefs.getString("history", "[]") ?: "[]")
         tts = TextToSpeech(this, this)
+        currentBg = Color.parseColor(modes[0].background)
 
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(40), dp(16), dp(12))
-            setBackgroundColor(Color.parseColor(modes[0].third))
+            setBackgroundColor(currentBg)
         }
 
         // Header: title + settings
@@ -89,20 +108,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         modes.forEachIndexed { index, mode ->
-            modeRow.addView(TextView(this).apply {
-                text = mode.first
-                setTextColor(Color.WHITE)
+            val pill = TextView(this).apply {
+                text = mode.name
+                textSize = 14f
                 setPadding(dp(14), dp(8), dp(14), dp(8))
-                glass(this, 20, 45)
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { setMargins(0, 0, dp(8), 0) }
                 setOnClickListener { selectMode(index) }
-            })
+            }
+            pills.add(pill)
+            modeRow.addView(pill)
         }
         modeScroll.addView(modeRow)
         root.addView(modeScroll)
+        updatePills()
 
         // Chat area
         scroll = ScrollView(this).apply {
@@ -168,7 +189,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "orbit-reply")
     }
 
-    // Tap mic: if Orbit is talking, it stops and listens to you (interrupt)
+    // Tap mic: stops Orbit if it is talking, then listens to you (interrupt)
     private fun onMicTapped() {
         tts?.stop()
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -221,12 +242,30 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         rec.startListening(intent)
     }
 
-    // ---------- Modes ----------
+    // ---------- Modes: smooth colour change + highlighted pill ----------
     private fun selectMode(index: Int) {
-        val mode = modes[index]
-        modeName = mode.first
-        root.setBackgroundColor(Color.parseColor(mode.third))
-        addBubble("Mode: ${mode.first}", false)
+        if (index == modeIndex) return
+        modeIndex = index
+        val target = Color.parseColor(modes[index].background)
+        ValueAnimator.ofObject(ArgbEvaluator(), currentBg, target).apply {
+            duration = 400
+            addUpdateListener {
+                val c = it.animatedValue as Int
+                currentBg = c
+                root.setBackgroundColor(c)
+            }
+            start()
+        }
+        updatePills()
+        addBubble("Mode: ${modes[index].name}", false)
+    }
+
+    private fun updatePills() {
+        pills.forEachIndexed { i, pill ->
+            val selected = i == modeIndex
+            glass(pill, 20, if (selected) 110 else 45)
+            pill.setTextColor(if (selected) Color.parseColor(modes[i].accent) else Color.WHITE)
+        }
     }
 
     // ---------- Chat + memory ----------
@@ -278,9 +317,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         prefs.edit().putString("history", history.toString()).apply()
     }
 
-    private fun systemPrompt(): String =
-        "You are Orbit, a friendly personal assistant. Reply in the same language the user uses " +
-        "(English, Hindi, Urdu or Hinglish). Current mode: $modeName. Keep answers short and clear."
+    private fun systemPrompt(): String {
+        val mode = modes[modeIndex]
+        return "You are Orbit. Reply in the same language the user uses " +
+            "(English, Hindi, Urdu or Hinglish). Current mode: ${mode.name}. ${mode.personality}"
+    }
 
     private fun callGroq(key: String): String {
         val messages = JSONArray().put(msg("system", systemPrompt()))
@@ -398,11 +439,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         return tv
     }
 
+    // Liquid glass look: soft top-to-bottom shine, rounded, thin light border
     private fun glass(view: View, radiusDp: Int, alpha: Int) {
-        view.background = GradientDrawable().apply {
+        view.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(
+                Color.argb(minOf(alpha + 30, 255), 255, 255, 255),
+                Color.argb(alpha, 255, 255, 255)
+            )
+        ).apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(radiusDp).toFloat()
-            setColor(Color.argb(alpha, 255, 255, 255))
             setStroke(dp(1), Color.argb(90, 255, 255, 255))
         }
     }
